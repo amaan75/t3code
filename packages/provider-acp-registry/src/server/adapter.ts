@@ -22,6 +22,7 @@ import {
 import { prefersHttpMcpTransport } from "./mcpTransport.ts";
 import { defaultInstanceIdForDriver, ProviderDriverKind } from "@t3tools/contracts";
 import { readCustomModelEntries } from "@t3tools/shared/model";
+import { AcpClientCapabilityMetaError, acpClientCapabilityMeta } from "../clientCapabilityMeta.ts";
 import { AcpRegistrySettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
@@ -73,6 +74,7 @@ export const ACP_REGISTRY_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(ACP_R
 
 const DEFAULT_ACP_REGISTRY_SETTINGS = Schema.decodeSync(AcpRegistrySettings)({});
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
+const isAcpClientCapabilityMetaError = Schema.is(AcpClientCapabilityMetaError);
 
 export interface AcpRegistryAdapterV2Options {
   readonly instanceId: Parameters<typeof makeAcpAdapterV2>[0]["instanceId"];
@@ -266,9 +268,9 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
   // the unquoted "T3 Code (Beta).exe" path). Both take T3's MCP endpoint over ACP HTTP.
   const useHttpMcpServers =
     copilotRouting !== undefined || prefersHttpMcpTransport(options.settings);
-  // Any ACP agent can accept parameterized model ids and the options they expand into.
+  const userCapabilityMeta = yield* acpClientCapabilityMeta(options.settings.clientCapabilityMeta);
   const clientCapabilitiesMeta = {
-    parameterizedModelPicker: true,
+    ...userCapabilityMeta,
     ...(isDevin
       ? {
           "cognition.ai/subagentSupport": true,
@@ -287,7 +289,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
         }
       : AcpProviderCapabilitiesV2,
     customModels: readCustomModelEntries(options.settings.customModels).map((entry) => entry.slug),
-    clientCapabilitiesMeta,
+    ...(Object.keys(clientCapabilitiesMeta).length === 0 ? {} : { clientCapabilitiesMeta }),
     defaultSessionConfig: acpSessionParameterConfig(options.settings.sessionParameters),
     compactViaAdvertisedCommand: true,
     ...(isAntigravityCli
@@ -487,7 +489,9 @@ export const AcpRegistryAdapterV2Driver: ProviderAdapterDriver<
             new ProviderAdapterDriverCreateError({
               driver: ACP_REGISTRY_PROVIDER,
               instanceId: input.instanceId,
-              detail: "Failed to create ACP Registry adapter.",
+              detail: isAcpClientCapabilityMetaError(cause)
+                ? cause.detail
+                : "Failed to create ACP Registry adapter.",
               cause,
             }),
         ),

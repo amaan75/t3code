@@ -213,6 +213,7 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
         "config.commandPath",
         "config.commandArgs",
         "config.sessionParameters",
+        "config.clientCapabilityMeta",
         "environment",
       ]);
       // The host variable that replaces Codex's launch arguments is ignored too.

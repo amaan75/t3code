@@ -369,6 +369,7 @@ export function deriveProviderSettingsFields(
 
 let commandArgumentDraftId = 0;
 let sessionParameterDraftId = 0;
+let clientCapabilityDraftId = 0;
 /**
  * Editable rows seeded from a configured value. `seen` is the value the rows
  * were last reconciled against; `lastPublished` is what the rows last sent to
@@ -648,6 +649,174 @@ function ProviderSessionParameters({
               </div>
             ),
           )}
+        </div>
+      ) : null}
+    </SettingsRow>
+  );
+}
+
+function configuredClientCapabilityMeta(value: ProviderSettingsFormProps["value"]) {
+  const configured =
+    value !== null && typeof value === "object"
+      ? (value as Record<string, unknown>).clientCapabilityMeta
+      : undefined;
+  if (!Array.isArray(configured)) return [];
+  return configured.flatMap((entry) => {
+    if (entry === null || typeof entry !== "object") return [];
+    const record = entry as Record<string, unknown>;
+    return typeof record.name === "string" && typeof record.value === "string"
+      ? [{ name: record.name, value: record.value }]
+      : [];
+  });
+}
+
+function clientCapabilityMetaIssue(
+  entry: { readonly name: string; readonly value: string },
+  names: ReadonlyArray<string>,
+): "name" | "json" | "duplicate" | undefined {
+  const name = entry.name.trim();
+  if (name.length === 0 && entry.value.trim().length === 0) return undefined;
+  if (name.length === 0) return "name";
+  if (names.filter((current) => current.trim() === name).length > 1) return "duplicate";
+  try {
+    JSON.parse(entry.value);
+    return undefined;
+  } catch {
+    return "json";
+  }
+}
+
+function ProviderClientCapabilityMeta({
+  value,
+  onChange,
+  managedReason,
+}: Pick<ProviderSettingsFormProps, "value" | "onChange"> & {
+  readonly managedReason: string | undefined;
+}) {
+  const gt = useGT();
+  const entries = configuredClientCapabilityMeta(value);
+  const [storedDraft, setDraft] = useState(() =>
+    seedRowsDraft(entries, (configured) =>
+      configured.map((entry) => ({
+        id: `provider-capability-${clientCapabilityDraftId++}`,
+        name: entry.name,
+        value: entry.value,
+      })),
+    ),
+  );
+  const draft = reconcileRowsDraft(storedDraft, entries, sessionParametersEqual, (configured) =>
+    configured.map((entry) => ({
+      id: `provider-capability-${clientCapabilityDraftId++}`,
+      name: entry.name,
+      value: entry.value,
+    })),
+  );
+  if (draft !== storedDraft) setDraft(draft);
+  const rows = draft.rows;
+
+  const updateEntries = (nextRows: ReadonlyArray<SessionParameterRow>) => {
+    const next = nextRows.map((row) => ({ name: row.name, value: row.value }));
+    setDraft({ rows: nextRows, seen: draft.seen, lastPublished: next });
+    const config =
+      value !== null && typeof value === "object" ? { ...(value as Record<string, unknown>) } : {};
+    onChange({ ...config, clientCapabilityMeta: next });
+  };
+
+  return (
+    <SettingsRow
+      title={gt("Client capabilities")}
+      description={gt(
+        "Extra clientCapabilities._meta entries sent when the agent starts, such as parameterizedModelPicker set to true. Leave this empty when the agent does not use them. Each value has to be JSON.",
+      )}
+      managed={managedReason}
+      control={
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() =>
+            updateEntries([
+              ...rows,
+              {
+                id: `provider-capability-${clientCapabilityDraftId++}`,
+                name: "",
+                value: "",
+              },
+            ])
+          }
+        >
+          <PlusIcon />
+          <T>Add capability</T>
+        </Button>
+      }
+    >
+      {rows.length > 0 ? (
+        <div className="mt-3 min-w-0 space-y-2 pb-2">
+          {rows.map((entry, index) => {
+            const issue = clientCapabilityMetaIssue(
+              entry,
+              rows.map((row) => row.name),
+            );
+            return managedReason !== undefined ? (
+              <code key={entry.id} className="block min-w-0 truncate text-xs">
+                {entry.name}={entry.value}
+              </code>
+            ) : (
+              <div key={entry.id} className="min-w-0 space-y-1">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <DraftInput
+                    size="sm"
+                    font="mono"
+                    value={entry.name}
+                    onCommit={(next) =>
+                      updateEntries(
+                        rows.map((current) =>
+                          current.id === entry.id ? { ...current, name: next } : current,
+                        ),
+                      )
+                    }
+                    aria-label={gt("Capability {number} name", { number: index + 1 })}
+                    placeholder="name"
+                    spellCheck={false}
+                  />
+                  <DraftInput
+                    size="sm"
+                    font="mono"
+                    value={entry.value}
+                    onCommit={(next) =>
+                      updateEntries(
+                        rows.map((current) =>
+                          current.id === entry.id ? { ...current, value: next } : current,
+                        ),
+                      )
+                    }
+                    aria-label={gt("Capability {number} value", { number: index + 1 })}
+                    aria-invalid={issue === "json" || undefined}
+                    placeholder="true"
+                    spellCheck={false}
+                  />
+                  <Button
+                    type="button"
+                    size="icon-micro"
+                    variant="ghost-destructive"
+                    onClick={() => updateEntries(rows.filter((current) => current.id !== entry.id))}
+                    aria-label={gt("Remove capability {number}", { number: index + 1 })}
+                  >
+                    <XIcon />
+                  </Button>
+                </div>
+                {issue !== undefined ? (
+                  <p role="alert" className="text-2xs text-destructive">
+                    {issue === "name"
+                      ? gt("Enter a name for this client capability.")
+                      : issue === "duplicate"
+                        ? gt("This client capability is listed more than once.")
+                        : gt('Enter JSON, such as true, false, or "text".')}
+                  </p>
+                ) : null}
+              </div>
+            );
+          })}
         </div>
       ) : null}
     </SettingsRow>
@@ -1124,6 +1293,13 @@ export function ProviderSettingsForm({
           value={value}
           onChange={onChange}
           managedReason={managed?.keys.has("sessionParameters") ? managed.reason : undefined}
+        />
+      ) : null}
+      {isAcpRegistry ? (
+        <ProviderClientCapabilityMeta
+          value={value}
+          onChange={onChange}
+          managedReason={managed?.keys.has("clientCapabilityMeta") ? managed.reason : undefined}
         />
       ) : null}
     </>

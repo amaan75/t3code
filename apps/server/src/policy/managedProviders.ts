@@ -97,6 +97,7 @@ const LAUNCH_CONFIG_FIELDS = [
   "commandPath",
   "commandArgs",
   "sessionParameters",
+  "clientCapabilityMeta",
   "serverUrl",
 ] as const;
 

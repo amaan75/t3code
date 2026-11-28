@@ -3966,7 +3966,7 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("sends parameterizedModelPicker when initializing any ACP agent", () =>
+  it.effect("sends client capability meta chosen in provider settings", () =>
     Effect.gen(function* () {
       const metaFor = Effect.fn("metaFor")(function* (config: Record<string, unknown>) {
         let meta: unknown = "unseen";
@@ -4005,20 +4005,25 @@ describe("AcpRegistryAdapterV2", () => {
         assert.isTrue(Exit.isFailure(exit));
         return meta;
       });
-      const picker = { parameterizedModelPicker: true };
+      const picker = {
+        clientCapabilityMeta: [{ name: "parameterizedModelPicker", value: "true" }],
+      };
 
-      assert.deepEqual(yield* metaFor({ agentId: "cursor" }), picker);
-      assert.deepEqual(yield* metaFor({ agentId: "gemini" }), picker);
-      assert.deepEqual(
+      assert.equal(yield* metaFor({ agentId: "cursor" }), undefined);
+      assert.deepEqual(yield* metaFor({ agentId: "cursor", ...picker }), {
+        parameterizedModelPicker: true,
+      });
+      assert.equal(yield* metaFor({ agentId: "gemini" }), undefined);
+      assert.equal(
         yield* metaFor({ source: "local", commandPath: "/opt/bin/some-agent" }),
-        picker,
+        undefined,
       );
-      assert.deepEqual(yield* metaFor({ agentId: "devin" }), {
+      assert.deepEqual(yield* metaFor({ agentId: "devin", ...picker }), {
         parameterizedModelPicker: true,
         "cognition.ai/subagentSupport": true,
         "cognition.ai/messageGrouping": true,
       });
-      const copilot = yield* metaFor({ agentId: "github-copilot-cli" });
+      const copilot = yield* metaFor({ agentId: "github-copilot-cli", ...picker });
       assert.equal(Reflect.get(Object(copilot), "parameterizedModelPicker"), true);
       assert.deepEqual(Reflect.get(Object(copilot), "github.com/copilot"), {
         events: [
@@ -4033,6 +4038,22 @@ describe("AcpRegistryAdapterV2", () => {
           "tool.execution_start",
         ],
       });
+
+      const invalid = yield* Effect.flip(
+        makeAcpRegistryAdapterV2({
+          selfInvocation: yield* resolveSelfInvocation(),
+          instanceId: ProviderInstanceId.make("acp-registry-cursor-model-picker"),
+          settings: yield* decodeAcpRegistryAdapterSettings({
+            agentId: "cursor",
+            clientCapabilityMeta: [{ name: "parameterizedModelPicker", value: "yes" }],
+          }),
+          environment: {},
+        }).pipe(Effect.provide(layerInjectedRuntimeCatalog)),
+      );
+      assert.equal(
+        invalid.detail,
+        'Client capability meta "parameterizedModelPicker" is not JSON. Use a value such as true, false, or "text".',
+      );
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 });
